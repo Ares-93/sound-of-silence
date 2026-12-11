@@ -1,0 +1,8 @@
+<linker>
+  <!-- The Web player's native loading loop invokes this managed callback. -->
+  <assembly fullname="UnityEngine.ContentLoadModule">
+    <type fullname="Unity.Loading.ContentLoadingSystem">
+      <method name="ProcessResults" />
+    </type>
+  </assembly>
+</linker>
