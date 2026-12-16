@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>A game by Mohammad Ariz Haider</strong><br>
-  <a href="https://www.figma.com/slides/raj70pLzDoTg9jSroZLCBt">Open the pitch deck in Figma</a> &nbsp; · &nbsp; <a href="#play-in-unity">Play in Unity</a> &nbsp; · &nbsp; <a href="CREDITS.md">Credits</a>
+  <a href="https://www.figma.com/slides/raj70pLzDoTg9jSroZLCBt">Open the pitch deck in Figma</a> &nbsp; · &nbsp; <a href="CREDITS.md">Credits</a>
 </p>
 
 ## After the funeral
@@ -29,11 +29,6 @@ Explore three rooms, pair observations in Alex’s notebook, and test a theory a
 ![Thank you and creator contact](docs/pitch/10.jpg)
 
 </details>
-
-## Play in Unity
-
-1. Clone or download this repository and open its root folder in Unity Hub with **Unity 6000.6.8f1**.
-2. Open [Apartment.unity](Assets/Scenes/Apartment.unity) in the Editor and press **Play**.
 
 Headphones recommended. Listen for changes beneath the rain.
 
