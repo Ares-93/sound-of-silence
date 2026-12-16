@@ -18,18 +18,36 @@ namespace SoundOfSilence
         private const float WhisperVolume = .20f;
         private static readonly Rect EnvelopePlacement = new Rect(.424f, .655f, .105f, .061f);
         private static readonly Rect EnvelopePatch = new Rect(.397f, .610f, .178f, .152f);
+        private static readonly Rect MugPlacement = new Rect(.788f, .765f, .087f, .117f);
         private static readonly Rect KeysPlacement = new Rect(.579f, .353f, .039f, .038f);
         private static readonly Rect PrintPlacement = new Rect(.005f, .116f, .134f, .268f);
         private static readonly Color Paper = new Color(.96f, .94f, .86f);
         private static readonly Color PaperInk = new Color(.16f, .20f, .23f);
         private static readonly Color PaperRule = new Color(.38f, .52f, .60f, .30f);
         private static readonly Color MarkedPaper = new Color(.83f, .77f, .52f, .55f);
-        private static readonly ApartmentObject[] EvidenceItems =
+        internal static readonly ApartmentObject[] LivingRoomItems =
         {
             ApartmentObject.Photo, ApartmentObject.Lamp, ApartmentObject.Letter, ApartmentObject.Shelf
         };
+        internal static readonly ApartmentObject[] KitchenItems =
+        {
+            ApartmentObject.Dishes, ApartmentObject.Clock, ApartmentObject.Tree, ApartmentObject.Fruit
+        };
+        internal static readonly ApartmentObject[] BedroomItems =
+        {
+            ApartmentObject.KeepsakeBox, ApartmentObject.Drawer, ApartmentObject.Alarm, ApartmentObject.Flowers
+        };
+        private static readonly Rect PillowSheet = new Rect(.012f, .493f, .31f, .064f);
+        private static readonly Rect BoxArea = new Rect(.579f, .695f, .215f, .094f);
+        private bool bedroom, drawingOpen;
+        private Texture2D drawing, pillowPaper;
+        private bool kitchen;
+        private bool soundOpen;
+        private float volume;
+        private bool muted;
 
-        private readonly MemoryJourney journey = new MemoryJourney();
+        private MemoryJourney journey;
+        private bool revisiting;
         private readonly ApartmentTransitions transitions = new ApartmentTransitions();
         private readonly List<ApartmentObject> selected = new List<ApartmentObject>(2);
         private Texture2D apartment;
@@ -37,10 +55,14 @@ namespace SoundOfSilence
         private Texture2D wiltedApartment;
         private Texture2D ruinedApartment;
         private Texture2D daylightApartment;
-        private Texture2D envelope, envelopeInCushion, timerPhoto, keys;
+        private Texture2D envelope, envelopeInCushion, timerPhoto, keys, mug;
         private Texture2D featheredEnvelope, roomBackdrop;
         private AudioSource menuMusic, whispers, doorSound;
         private RainAmbience rain;
+        private AudioSource kitchenWind;
+        private BedroomEffects bedside;
+        private Texture2D firstCrack, secondCrack, fracturedWindow;
+        private float rainStart;
         private Rect photoBounds;
         private Rect roomBounds;
         private Rect viewportBounds;
@@ -54,14 +76,46 @@ namespace SoundOfSilence
         private string routeMessage;
         private string hoveredObject;
 
-        public void Initialize(Texture2D background, string destinationScene)
+        public void Initialize(Texture2D background, string destinationScene, bool isKitchen = false, bool isBedroom = false)
         {
+            bedroom = isBedroom;
+            kitchen = isKitchen;
+            journey = (bedroom ? MemoryJourney.BedroomRoom : kitchen ? MemoryJourney.KitchenRoom : MemoryJourney.LivingRoom) ?? new MemoryJourney();
+            revisiting = journey.State == ApartmentState.Escaped;
+            journey.Reenter();
             apartment = background;
+            nextScene = destinationScene;
+            volume = Mathf.Clamp01(PlayerPrefs.GetFloat("MasterVolume", 1));
+            muted = PlayerPrefs.GetInt("Muted", 0) == 1;
+            AudioListener.volume = muted ? 0 : volume;
+            rain = RainAmbience.GetOrCreate();
+            whispers = CreateAudioSource("u_5hx6qi66bg-strange-whispers-415245", WhisperVolume, false);
+            doorSound = CreateAudioSource("soundreality-opening-door-411632", .23f, false);
+            if (kitchen || bedroom)
+            {
+                daylightApartment = apartment;
+                if (bedroom)
+                {
+                    drawing = Resources.Load<Texture2D>("ChildDrawing");
+                    bedside = new BedroomEffects(gameObject, apartment, CreateAudioSource("BedsideTick", 0, true),
+                        CreateAudioSource("DrawerSlide", .19f, false), CreateAudioSource("MeganHumming", 0, false));
+                }
+                else
+                {
+                    mug = PrepareMug(Resources.Load<Texture2D>("SisterMug"));
+                    firstCrack = Resources.Load<Texture2D>("KitchenMiss1");
+                    secondCrack = Resources.Load<Texture2D>("KitchenMiss2");
+                    fracturedWindow = Resources.Load<Texture2D>("KitchenMiss3");
+                    kitchenWind = CreateAudioSource("freesound_community-wind_howl2_stereo-6874", 0, true);
+                    if (kitchenWind.clip != null) kitchenWind.Play();
+                }
+                ResumeOrBeginRoom();
+                return;
+            }
             agedApartment = Resources.Load<Texture2D>("BungartApartmentAged");
             wiltedApartment = Resources.Load<Texture2D>("BungartApartmentWilted");
             ruinedApartment = Resources.Load<Texture2D>("BungartApartmentRuined");
             daylightApartment = Resources.Load<Texture2D>("BungartApartmentDaylight");
-            nextScene = destinationScene;
             envelope = Resources.Load<Texture2D>("Props/EnvelopePhoto");
             if (background != null && background.name == "BungartApartmentColor")
                 envelopeInCushion = Resources.Load<Texture2D>("Props/EnvelopeInCushion");
@@ -72,13 +126,15 @@ namespace SoundOfSilence
             }
             timerPhoto = Resources.Load<Texture2D>("Props/LampTimerCloseup");
             keys = Resources.Load<Texture2D>("Props/KeysPhoto");
+            if (journey.State == ApartmentState.Investigating)
+            {
+                rain.SetMood(RainMood.Resolved);
+                return;
+            }
             menuMusic = CreateAudioSource("natureseye-the-darkest-place-120191", .12f, true);
             if (menuMusic.clip != null)
                 menuMusic.Play();
-            rain = RainAmbience.GetOrCreate();
             rain.SetMood(RainMood.Menu);
-            whispers = CreateAudioSource("u_5hx6qi66bg-strange-whispers-415245", WhisperVolume, false);
-            doorSound = CreateAudioSource("soundreality-opening-door-411632", .23f, false);
         }
 
         private AudioSource CreateAudioSource(string resource, float volume, bool loop)
@@ -126,9 +182,13 @@ namespace SoundOfSilence
 
         private void OnDestroy()
         {
+            if (kitchenWind != null) kitchenWind.DOKill();
+            bedside?.Dispose();
             transitions.Reset();
             Destroy(featheredEnvelope);
             Destroy(roomBackdrop);
+            Destroy(mug);
+            Destroy(pillowPaper);
         }
 
         private void OnGUI()
@@ -158,10 +218,11 @@ namespace SoundOfSilence
                 float fit = Mathf.Max(roomBounds.width / apartment.width, roomBounds.height / apartment.height);
                 // At extreme aspect ratios keep the framed print, lamp and envelope in reach.
                 fit = Mathf.Min(fit, roomBounds.width / (.96f * apartment.width),
-                    roomBounds.height / (.62f * apartment.height));
+                    roomBounds.height / ((bedroom ? .455f : kitchen ? .84f : .62f) * apartment.height));
+                if (bedroom) fit = Mathf.Min(roomBounds.width / apartment.width, roomBounds.height / (.455f * apartment.height));
                 float w = apartment.width * fit;
                 float h = apartment.height * fit;
-                float offsetY = Mathf.Clamp((roomBounds.height - h) * .5f,
+                float offsetY = bedroom ? Mathf.Clamp(roomBounds.height * .5f - h * .578f, Mathf.Min(0, roomBounds.height - h), 0) : kitchen ? (roomBounds.height - h) * .5f : Mathf.Clamp((roomBounds.height - h) * .5f,
                     -h * .105f, Mathf.Max(0, roomBounds.height - h));
                 photoBounds = new Rect(roomBounds.center.x - w * .5f, roomBounds.y + offsetY, w, h);
             }
@@ -189,6 +250,12 @@ namespace SoundOfSilence
             else if (journey.State != ApartmentState.Title)
                 Fill(roomBounds, Ink);
 
+            if (soundOpen)
+            {
+                DrawSoundMenu();
+                GUI.matrix = previousMatrix;
+                return;
+            }
             switch (journey.State)
             {
                 case ApartmentState.Title:
@@ -202,11 +269,11 @@ namespace SoundOfSilence
                     break;
                 case ApartmentState.Lost:
                     if (transitions.EndingReady)
-                        DrawEnding("The door stays locked", "Try again", Begin);
+                        DrawEnding(bedroom ? "Hide and seek" : kitchen ? "The kitchen window" : "The door stays locked", "Try again", Begin);
                     break;
                 case ApartmentState.Escaped:
                     if (transitions.EndingReady)
-                        DrawEnding("Morning", "Step into the hallway", ContinueToHallway);
+                        DrawEnding(bedroom ? "The summer we stayed home" : kitchen ? "Thursday tea" : "Morning", "Step into the hallway", ContinueToNextScene);
                     break;
             }
 
@@ -229,12 +296,38 @@ namespace SoundOfSilence
             GUI.Label(new Rect(101, 533, 690, 34), "Alex Graves returns to his mother's apartment after the funeral.", small);
             bool wasEnabled = GUI.enabled;
             GUI.enabled = wasEnabled && apartment != null;
-            if (ActionButton(new Rect(101, 574, 218, 46), "Start", button, true))
+            if (ActionButton(new Rect(101, 574, 175, 46), "Start", button, true))
                 journey.ShowPrologue();
             GUI.enabled = wasEnabled;
+            if (ActionButton(new Rect(101, 625, 190, 46), "Sound settings", button))
+                soundOpen = true;
             if (apartment == null)
                 GUI.Label(new Rect(341, 578, 390, 34), "The apartment image could not be loaded.", small);
             GUI.matrix = previous;
+        }
+
+        private void DrawSoundMenu()
+        {
+            Fill(viewportBounds, new Color(.055f, .043f, .035f, .94f));
+            float y = viewportBounds.center.y - 155;
+            GUI.Label(new Rect(360, y, 560, 76), "Sound settings", heading);
+            GUI.Label(new Rect(360, y + 100, 560, 40), $"Master volume    {Mathf.RoundToInt(volume * 100)}%", body);
+            float level = GUI.HorizontalSlider(new Rect(363, y + 154, 550, 32), volume, 0, 1);
+            if (level != volume)
+            {
+                volume = level;
+                muted = false;
+            }
+            if (ActionButton(new Rect(355, y + 194, 200, 46), muted ? "Unmute" : "Mute", button))
+                muted = !muted;
+            AudioListener.volume = muted ? 0 : volume;
+            if (ActionButton(new Rect(355, y + 264, 200, 46), "Back", button, true))
+            {
+                PlayerPrefs.SetFloat("MasterVolume", volume);
+                PlayerPrefs.SetInt("Muted", muted ? 1 : 0);
+                PlayerPrefs.Save();
+                soundOpen = false;
+            }
         }
 
         private void DrawPrologue()
@@ -247,7 +340,7 @@ namespace SoundOfSilence
 
             GUI.Label(new Rect(190, 89, 900, 82), "After the funeral", heading);
             GUI.Label(new Rect(194, 184, 880, 105),
-                "It's past midnight. Alex is outside his mother's apartment with her keys in his hand. He told his sister he'd only be a minute.", body);
+                "It's past midnight. Alex is outside his mother's apartment with her keys in his hand. He told his sister Megan he'd only be a minute.", body);
             DrawPrologueStep(318, "Explore", "Hover over the room. A small brass marker shows what you can click to inspect.");
             DrawPrologueStep(394, "Collect clues", "Alex writes down what he finds. Open Notebook to reread his observations.");
             DrawPrologueStep(470, "Test a theory", "Mark two clues that support an explanation. Choose a theory and submit it.");
@@ -264,10 +357,28 @@ namespace SoundOfSilence
             GUI.Label(new Rect(388, y + 2, 690, 64), description, body);
         }
 
+        private void ResumeOrBeginRoom()
+        {
+            if (journey.State != ApartmentState.Investigating)
+            {
+                Begin();
+                return;
+            }
+            int misses = journey.WrongDeductions;
+            bedside?.SetStage(journey.Resolved ? 0 : misses);
+            SetKitchenWind();
+            if (!journey.Resolved) transitions.DimRoom(misses);
+            rain.SetMood(journey.Resolved ? RainMood.Resolved : misses == 2 ? RainMood.SecondMistake :
+                misses == 1 ? RainMood.FirstMistake : RainMood.Investigation);
+        }
+
         private void Begin()
         {
-            journey.Begin();
-            FadeOutAmbience(menuMusic);
+            journey.Begin(kitchen, bedroom);
+            bedside?.SetStage(0);
+            SetKitchenWind();
+            if (menuMusic != null)
+                FadeOutAmbience(menuMusic);
             StopWhisper();
             rain.SetMood(RainMood.Investigation);
             journalOpen = false;
@@ -282,9 +393,14 @@ namespace SoundOfSilence
         {
             float footer = roomBounds.yMax;
             Fill(new Rect(viewportBounds.x, footer, viewportBounds.width, FooterHeight), Ink);
+            if (ActionButton(new Rect(1110, footer + 38, 145, 46), "Sound", button))
+            {
+                soundOpen = true;
+                return;
+            }
             if (!timerOpen)
                 GUI.Label(new Rect(34, footer + 26, 982, 82), journey.Message, body);
-            if (journalOpen || timerOpen)
+            if (journalOpen || timerOpen || drawingOpen)
             {
                 DrawInspectionPanel();
                 return;
@@ -307,6 +423,11 @@ namespace SoundOfSilence
                 if (journey.State == ApartmentState.Escaped)
                 {
                     StopWhisper();
+                    if (revisiting)
+                    {
+                        ContinueToNextScene();
+                        return;
+                    }
                     if (doorSound.clip != null)
                         doorSound.Play();
                     transitions.PlayWin();
@@ -339,7 +460,7 @@ namespace SoundOfSilence
                 DrawSideIcon(origin, notebook, Color.Lerp(Accent, LightText, lift), lift);
                 if (progress > 0)
                 {
-                    string label = notebook ? "Notebook" : "Front door";
+                    string label = notebook ? "Notebook" : bedroom ? "Bedroom door" : kitchen ? "Kitchen door" : "Front door";
                     float width = button.CalcSize(new GUIContent(label)).x + 4;
                     Rect caption = new Rect(hit.x - width + 4 * (1 - lift), hit.y, width, hit.height);
                     Color tint = GUI.color;
@@ -392,15 +513,150 @@ namespace SoundOfSilence
                 Quaternion.identity, new Vector3(scale, scale, 1));
             if (journalOpen)
                 DrawJournal();
+            else if (drawingOpen)
+            {
+                GUI.DrawTexture(new Rect(175, 20, 930, 592), drawing, ScaleMode.ScaleToFit);
+                if (ActionButton(new Rect(430, 626, 450, 55), "Tuck into notebook", button, true))
+                    drawingOpen = false;
+            }
             else
                 DrawTimerInspection();
             GUI.color = previousColor;
             GUI.matrix = previous;
         }
 
+        // Project the photographed sheet once, following the pillow seam and the bed's depth.
+        // The notebook and close-up keep using the untouched original.
+        private static Texture2D ProjectOntoPillow(Texture2D source)
+        {
+            const int width = 768, height = 240;
+            var pixels = new Color32[width * height];
+            for (int row = 0; row < height; row++)
+            for (int col = 0; col < width; col++)
+            {
+                float x = (col + .5f) / width;
+                float y = (row + .5f) / height;
+                float depth = (y - .32f * x + .034f) / .68f;
+                float span = .59f + .10f * depth;
+                float u = (x - .33f + .30f * depth) / span;
+                int index = (height - 1 - row) * width + col;
+                if (u >= 0 && u <= 1 && depth >= 0 && depth <= 1)
+                {
+                    float v = depth * .69f / span;
+                    Color c = source.GetPixelBilinear(.122f + .761f * u, .883f - .759f * v);
+                    float light = Mathf.SmoothStep(.80f, 1.06f, u + .26f * depth);
+                    pixels[index] = new Color(c.r * light, c.g * light * .965f, c.b * light * .90f, 1);
+                }
+                else
+                {
+                    // Tight contact shadow, falling slightly toward the near left edge.
+                    float side = Mathf.Max(-u, u - 1) * 1.9f;
+                    float edge = Mathf.Max(side, Mathf.Max(-depth, depth - 1));
+                    float falloff = 1 - Mathf.Clamp01(edge / .065f);
+                    pixels[index] = new Color(.17f, .075f, .03f, .55f * falloff * falloff);
+                }
+            }
+            var result = new Texture2D(width, height, TextureFormat.RGBA32, true);
+            result.wrapMode = TextureWrapMode.Clamp;
+            result.SetPixels32(pixels);
+            result.Apply(true, true);
+            return result;
+        }
+
+        private void DrawBedroomPaper()
+        {
+            Matrix4x4 original = GUI.matrix;
+            Color tint = GUI.color;
+            if (journey.DrawingOnPillow)
+            {
+                if (pillowPaper == null) pillowPaper = ProjectOntoPillow(drawing);
+                GUI.DrawTexture(PhotoRect(PillowSheet), pillowPaper);
+            }
+            else
+            {
+                // Reuse the actual wood from the lid to leave a gap for the folded page.
+                Rect gap = PhotoRect(new Rect(.602f, .745f, .171f, .012f));
+                GUI.matrix = original * Matrix4x4.TRS(gap.center, Quaternion.Euler(0,0,7), Vector3.one)
+                    * Matrix4x4.Translate(-gap.center);
+                Fill(gap, new Color(.065f,.031f,.016f,.94f));
+                Rect edge = new Rect(gap.x + gap.width * .12f, gap.y + gap.height * .36f,
+                    gap.width * .69f, gap.height * 1.32f);
+                Fill(new Rect(edge.x, edge.y + 3, edge.width, edge.height), new Color(.06f,.025f,.01f,.7f));
+                GUI.color = new Color(.81f,.69f,.53f);
+                GUI.DrawTextureWithTexCoords(edge, drawing, new Rect(.12f,.112f,.76f,.18f));
+                GUI.color = Color.white;
+                GUI.DrawTextureWithTexCoords(new Rect(gap.x, gap.y - gap.height, gap.width, gap.height),
+                    apartment, new Rect(.61f,.262f,.157f,.013f));
+            }
+            GUI.color = tint;
+            GUI.matrix = original;
+        }
+
+        private void SetKitchenWind()
+        {
+            if (kitchenWind == null) return;
+            int stage = journey.Resolved ? 0 : journey.WrongDeductions;
+            if (stage <= 1) rainStart = Time.unscaledTime;
+            float target = stage switch { 1 => .17f, 2 => .33f, 3 => .58f, _ => .045f };
+            kitchenWind.DOKill();
+            kitchenWind.DOFade(target, stage == 0 ? .55f : 1.1f)
+                .SetUpdate(true).SetEase(Ease.InOutSine).SetLink(gameObject);
+        }
+
+        private void DrawKitchenWeather()
+        {
+            float level = transitions.Dimming;
+            float first = Mathf.Clamp01(level);
+            float second = Mathf.Clamp01(level - 1);
+            float loss = Mathf.SmoothStep(0, 1, transitions.LossTime / .85f);
+            // Each photograph already contains the preceding fractures.
+            if (second < 1) DrawRoomLayer(firstCrack, first);
+            if (loss < 1) DrawRoomLayer(secondCrack, second);
+            DrawRoomLayer(fracturedWindow, loss);
+            if (first <= 0) return;
+
+            // Drops stay in photo coordinates and clear the wooden dividers.
+            float elapsed = Time.unscaledTime - rainStart;
+            float unit = photoBounds.width / 798f;
+            for (int i = 0; i < 96; i++)
+            {
+                float speed = (i * 17 % 43) / 43f;
+                float x = 119 + i % 4 * 76 + i * 23 % 61;
+                float y = (elapsed * (5 + 19 * speed) + i * 47) % 94;
+                if (y > 23 && y < 43) continue;
+                Fill(new Rect(photoBounds.x + x * unit, photoBounds.y + (257 + y) * unit,
+                    unit * (.6f + speed), unit * (1 + speed * 4)),
+                    new Color(.76f, .88f, .96f, first * (.12f + speed * .22f)));
+            }
+        }
+
         private void DrawRoomDetails()
         {
             float lossElapsed = transitions.LossTime;
+            if (kitchen || bedroom)
+            {
+                float darkness = (bedroom && !revisiting ? .19f : .1f) + .23f * transitions.Dimming;
+                bedside?.Draw(photoBounds);
+                if (kitchen)
+                {
+                    DrawKitchenWeather();
+                    darkness = .1f * Mathf.Clamp01(1 - transitions.Dimming);
+                }
+                if (bedroom && journey.PickupAvailable && drawing != null)
+                {
+                    DrawBedroomPaper();
+                }
+                if (bedroom && journey.State == ApartmentState.Lost)
+                    darkness = Mathf.Lerp(darkness, transitions.EndingReady ? .84f : 1f,
+                        Mathf.InverseLerp(ApartmentTransitions.BlackoutStart, ApartmentTransitions.BlackoutEnd, lossElapsed));
+                if (kitchen && journey.PickupAvailable && mug != null)
+                {
+                    DrawProp(mug, new Rect(.795f, .859f, .089f, .032f), new Color(0, 0, 0, .58f), ScaleMode.StretchToFill);
+                    DrawProp(mug, MugPlacement, new Color(.92f, .94f, .98f, 1));
+                }
+                Fill(photoBounds, new Color(.012f, .026f, .065f, darkness));
+                return;
+            }
             if (journey.State == ApartmentState.Lost && lossElapsed >= ApartmentTransitions.BlackoutEnd)
             {
                 Fill(new Rect(Vector2.zero, roomBounds.size), Color.black);
@@ -409,6 +665,7 @@ namespace SoundOfSilence
                 return;
             }
 
+            if (revisiting) DrawRoomLayer(daylightApartment, 1);
             float decay = Mathf.Clamp01(transitions.Dimming - 1f);
             float wilt = journey.State == ApartmentState.Lost ? Mathf.SmoothStep(0, 1, lossElapsed / .52f) : 0;
             DrawRoomLayer(agedApartment, decay);
@@ -427,7 +684,7 @@ namespace SoundOfSilence
                     GUI.color = previous;
                 }
             }
-            if (journey.Resolved)
+            if (journey.PickupAvailable)
                 DrawProp(keys, KeysPlacement, new Color(.84f, .74f, .58f, transitions.Keys));
             Fill(photoBounds, new Color(.05f, .037f, .03f, .21f * transitions.Dimming));
             if (journey.State == ApartmentState.Lost)
@@ -509,12 +766,35 @@ namespace SoundOfSilence
 
         private void DrawHotspots()
         {
+            if (bedroom)
+            {
+                if (journey.PickupAvailable && !journey.DrawingOnPillow)
+                    Hotspot(ApartmentObject.Drawing, BoxArea, "Folded paper");
+                else
+                    Hotspot(ApartmentObject.KeepsakeBox, BoxArea);
+                Hotspot(ApartmentObject.Drawer, new Rect(.53f,.627f,.29f,.066f));
+                Hotspot(ApartmentObject.Alarm, new Rect(.585f,.52f,.107f,.071f));
+                Hotspot(ApartmentObject.Flowers, new Rect(.67f,.382f,.192f,.135f));
+                Hotspot(ApartmentObject.Flowers, new Rect(.704f,.517f,.08f,.085f));
+                if (journey.PickupAvailable && journey.DrawingOnPillow) Hotspot(ApartmentObject.Drawing, PillowSheet);
+                return;
+            }
+            if (kitchen)
+            {
+                if (kitchen && journey.PickupAvailable && mug != null)
+                    Hotspot(ApartmentObject.Mug, MugPlacement, "Megan's mug");
+                Hotspot(ApartmentObject.Dishes, new Rect(.32f, .655f, .20f, .21f));
+                Hotspot(ApartmentObject.Clock, new Rect(.666f, .08f, .145f, .185f));
+                Hotspot(ApartmentObject.Tree, new Rect(.67f, .292f, .126f, .23f));
+                Hotspot(ApartmentObject.Fruit, new Rect(.562f, .69f, .19f, .17f));
+                return;
+            }
             Hotspot(ApartmentObject.Photo, PrintPlacement);
             Hotspot(ApartmentObject.Lamp, new Rect(.625f, .033f, .122f, .15f));
             Hotspot(ApartmentObject.Lamp, new Rect(.684f, .183f, .07f, .71f));
             Hotspot(ApartmentObject.Lamp, new Rect(.682f, .893f, .105f, .058f), "Lamp timer");
             Hotspot(ApartmentObject.Shelf, new Rect(.319f, .207f, .24f, .187f));
-            if (journey.Resolved && keys != null)
+            if (journey.PickupAvailable && keys != null)
                 Hotspot(ApartmentObject.Keys, KeysPlacement);
             Hotspot(ApartmentObject.Letter, EnvelopePlacement);
         }
@@ -526,14 +806,35 @@ namespace SoundOfSilence
                 normalized.width * photoBounds.width, normalized.height * photoBounds.height);
         }
 
-        private void DrawProp(Texture2D texture, Rect placement, Color tint)
+        // The original mug sits on red wood. Key out the wood, preserving the dark tea inside the rim.
+        internal static Texture2D PrepareMug(Texture2D source)
+        {
+            if (source == null) return null;
+            var pixels = source.GetPixels32();
+            for (int i = 0; i < pixels.Length; ++i)
+            {
+                Color32 p = pixels[i];
+                float x = (i % source.width + .5f) / source.width;
+                float y = 1 - (i / source.width + .5f) / source.height;
+                bool inside = new Vector2((x - .426f) / .289f, (y - .208f) / .096f).sqrMagnitude < 1;
+                float ceramic = Mathf.InverseLerp(.36f, .64f, p.b / (p.r + 1f)) * Mathf.InverseLerp(28, 75, p.b);
+                pixels[i].a = inside ? (byte)255 : (byte)(255 * ceramic);
+            }
+            var cutout = new Texture2D(source.width, source.height, TextureFormat.RGBA32, true);
+            cutout.wrapMode = TextureWrapMode.Clamp;
+            cutout.SetPixels32(pixels);
+            cutout.Apply(true, true);
+            return cutout;
+        }
+
+        private void DrawProp(Texture2D texture, Rect placement, Color tint, ScaleMode mode = ScaleMode.ScaleToFit)
         {
             if (texture == null)
                 return;
 
             Color previous = GUI.color;
             GUI.color = tint;
-            GUI.DrawTexture(PhotoRect(placement), texture, ScaleMode.ScaleToFit);
+            GUI.DrawTexture(PhotoRect(placement), texture, mode);
             GUI.color = previous;
         }
 
@@ -548,7 +849,8 @@ namespace SoundOfSilence
             {
                 journey.Inspect(item);
                 timerOpen = item == ApartmentObject.Lamp && timerPhoto != null;
-                if (timerOpen)
+                drawingOpen = item == ApartmentObject.Drawing && journey.CollectedItem == item;
+                if (timerOpen || drawingOpen)
                     transitions.OpenInspection();
             }
 
@@ -582,9 +884,8 @@ namespace SoundOfSilence
                 journalOpen = false;
 
             float row = 151;
-            for (int index = 0; index < EvidenceItems.Length; index++)
+            foreach (ApartmentObject item in bedroom ? BedroomItems : kitchen ? KitchenItems : LivingRoomItems)
             {
-                ApartmentObject item = EvidenceItems[index];
                 if (!journey.HasEvidence(item))
                     continue;
 
@@ -607,16 +908,31 @@ namespace SoundOfSilence
                 GUI.Label(new Rect(187, 151, 420, 60),
                     "No observations yet. Close the notebook and click objects in the room to collect clues.", notebookSmall);
 
-            GUI.Label(new Rect(682, 151, 423, 67), "Why was the lamp still on after midnight?", notebookBody);
+            GUI.Label(new Rect(682, 151, 423, 67), bedroom ? "What did Mum put away for us?" : kitchen ? "Who had tea with Mum on Thursdays?" : "Why was the lamp still on after midnight?", notebookBody);
             if (journey.Resolved)
             {
-                GUI.Label(new Rect(682, 229, 423, 90), "She left it on for me. I'd always figured she was asleep by the time I got in.", notebookBody);
+                GUI.Label(new Rect(682, 229, 423, 115), bedroom ? "We made it together. I remember the blue crayon getting smaller and smaller." : kitchen ? "Megan came every Thursday. I never knew they had a day of their own." : "She left it on for me. I'd always figured she was asleep by the time I got in.", notebookBody);
                 return;
             }
 
-            ChooseExplanation(new Rect(682, 229, 423, 44), Deduction.SheWantedItToLookOccupied, "She wanted the place to look occupied.");
-            ChooseExplanation(new Rect(682, 281, 423, 44), Deduction.SheWasWaitingUp, "She left it on for me.");
-            ChooseExplanation(new Rect(682, 333, 423, 44), Deduction.SheForgot, "She forgot to turn it off.");
+            if (bedroom)
+            {
+                ChooseExplanation(new Rect(682, 229, 423, 44), Deduction.OurDrawing, "A picture we drew together.");
+                ChooseExplanation(new Rect(682, 281, 423, 44), Deduction.APhoto, "A family photograph.");
+                ChooseExplanation(new Rect(682, 333, 423, 44), Deduction.HerLetter, "A letter Mum wrote us.");
+            }
+            else if (kitchen)
+            {
+                ChooseExplanation(new Rect(682, 229, 423, 44), Deduction.TeaAlone, "Mum had tea by herself.");
+                ChooseExplanation(new Rect(682, 281, 423, 44), Deduction.TeaWithAlex, "I came over before my shift.");
+                ChooseExplanation(new Rect(682, 333, 423, 44), Deduction.TeaWithSister, "Megan came over for tea.");
+            }
+            else
+            {
+                ChooseExplanation(new Rect(682, 229, 423, 44), Deduction.SheWantedItToLookOccupied, "She wanted the place to look occupied.");
+                ChooseExplanation(new Rect(682, 281, 423, 44), Deduction.SheWasWaitingUp, "She left it on for me.");
+                ChooseExplanation(new Rect(682, 333, 423, 44), Deduction.SheForgot, "She forgot to turn it off.");
+            }
             GUI.Label(new Rect(682, 407, 423, 32), $"Marked observations  {selected.Count} / 2", notebookSmall);
             GUI.Label(new Rect(682, 439, 423, 32),
                 $"Guesses left  {MemoryJourney.MaxWrongDeductions - journey.WrongDeductions}", notebookSmall);
@@ -626,10 +942,13 @@ namespace SoundOfSilence
             if (NotebookButton(new Rect(682, 485, 423, 49), "Submit theory"))
             {
                 journey.Submit(selected[0], selected[1], explanation.Value);
+                bedside?.SetStage(journey.Resolved ? 0 : journey.WrongDeductions);
+                SetKitchenWind();
                 if (journey.Resolved)
                 {
                     rain.SetMood(RainMood.Resolved);
-                    transitions.RevealKeys();
+                    if (kitchen || bedroom) transitions.DimRoom(0);
+                    else transitions.RevealKeys();
                 }
                 else if (journey.State == ApartmentState.Lost)
                 {
@@ -640,7 +959,7 @@ namespace SoundOfSilence
                 {
                     bool secondMistake = journey.WrongDeductions == 2;
                     rain.SetMood(secondMistake ? RainMood.SecondMistake : RainMood.FirstMistake);
-                    transitions.DimRoom(journey.WrongDeductions, secondMistake ? PlayWhisper : null);
+                    transitions.DimRoom(journey.WrongDeductions, secondMistake && !bedroom ? PlayWhisper : null);
                 }
                 selected.Clear();
                 explanation = null;
@@ -656,7 +975,7 @@ namespace SoundOfSilence
                 GUI.Label(new Rect(682, 550, 423, 52), "Choose a theory to go with the two clues you marked.", notebookSmall);
         }
 
-        private void DrawNotebookPages()
+        internal static void DrawNotebookPages()
         {
             var leather = new Color(.24f, .15f, .09f);
             Fill(new Rect(117, 34, 1047, 664), leather);
@@ -730,24 +1049,33 @@ namespace SoundOfSilence
                 action();
         }
 
-        private void ContinueToHallway()
+        private void ContinueToNextScene()
         {
             int index = SceneUtility.GetBuildIndexByScenePath(nextScene);
             if (index >= 0)
                 SceneManager.LoadScene(index);
             else
-                routeMessage = "The hallway scene is missing from the build list.";
+                routeMessage = "The next scene is missing from the build list.";
         }
 
-        private static string ItemName(ApartmentObject item)
+        internal static string ItemName(ApartmentObject item)
         {
             switch (item)
             {
+                case ApartmentObject.KeepsakeBox: return "Wooden box";
+                case ApartmentObject.Drawer: return "Bedside drawer";
+                case ApartmentObject.Alarm: return "Alarm clock";
+                case ApartmentObject.Flowers: return "Daisies";
+                case ApartmentObject.Drawing: return "Our drawing";
                 case ApartmentObject.Photo: return "Framed print";
                 case ApartmentObject.Letter: return "Envelope";
                 case ApartmentObject.Lamp: return "Floor lamp";
                 case ApartmentObject.Shelf: return "Shelf";
-                case ApartmentObject.Keys: return "Keys";
+                case ApartmentObject.Keys: return "Car keys";
+                case ApartmentObject.Clock: return "Wall clock";
+                case ApartmentObject.Dishes: return "Dish rack";
+                case ApartmentObject.Tree: return "Framed tree";
+                case ApartmentObject.Fruit: return "Fruit bowl";
                 default: return "Front door";
             }
         }

@@ -44,6 +44,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 41b624cea8a84e0ca1662c36f7ca8e9b, type: 3}
   m_Name:
   m_EditorClassIdentifier:
+  photograph: {fileID: 2800000, guid: 8dcfb7a51e384e2dbefc7a76a88f98f3, type: 3}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
